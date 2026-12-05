@@ -212,7 +212,11 @@ function viewWine(id) {
   const t = typeOf(w.type), r = ratingOf(w.id), win = windowOf(w), ph = w.photo_path && S.photos[w.photo_path];
   const evs = S.events.filter(e => e.wine_id === id);
   const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
-  return `${header("cellar")}<a class="back" href="#/">${ICON.back}Cellar</a>
+  const added = S.justAdded === id ? `<div class="note" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px">
+      <span><b>Added to the cellar.</b> Got more to add?</span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ICON.camera}Add another bottle<input type="file" accept="image/*" capture="environment" data-label hidden></label>
+      <a class="btn ghost" href="#/add" data-act="byhandNext">By hand</a></span></div>` : "";
+  return `${header("cellar")}<a class="back" href="#/">${ICON.back}Cellar</a>${added}
     <div class="detail">
       <div><div class="photo" style="${ph ? `background-image:url('${esc(ph)}')` : ""}">${ph ? "" : ICON.bottle}</div>
         <label class="btn ghost block" style="margin-top:8px;cursor:pointer">${ICON.camera}${ph ? "Change photo" : "Add photo"}<input type="file" accept="image/*" capture="environment" data-photo="${w.id}" hidden></label></div>
@@ -412,6 +416,7 @@ window.addEventListener("hashchange", () => {
   const [r0, r1] = route();
   if (r0 !== "add") S.add = r0 === "edit" && S.add?.editing === r1 ? S.add : null;
   S.msg = ""; S.modal = null;
+  if (!(r0 === "wine" && r1 === S.justAdded)) S.justAdded = null;
   if (r0 === "join" && r1 && S.cellars.some(c => c.invite_code === r1.toUpperCase())) { location.hash = "#/"; return; }
   render();
 });
@@ -440,7 +445,8 @@ app.addEventListener("change", async e => {
     S.msg = "";
     try {
       const blob = await photoBlob(file);
-      S.add = { stage: "reading", blob, preview: URL.createObjectURL(blob) }; render();
+      S.add = { stage: "reading", blob, preview: URL.createObjectURL(blob) }; S.justAdded = null;
+      if (route()[0] !== "add") location.hash = "#/add"; else render();
       try {
         const r = await readLabel(blob);
         const crop = await cropTo(blob, r.label_box).catch(() => null);
@@ -489,6 +495,7 @@ app.addEventListener("click", async e => {
     if (error) { S.msg = error.message; render(); }
   }
   else if (a === "signout") { await sb.auth.signOut(); location.hash = "#/"; }
+  else if (a === "byhandNext") { e.preventDefault(); S.justAdded = null; S.add = { stage: "form", draft: { type: "red", qty: 1, currency: "USD", date: today() } }; location.hash = "#/add"; }
   else if (a === "byhand") { S.add = { stage: "form", draft: { type: "red", qty: 1, currency: "USD", date: today() } }; render(); }
   else if (a === "gomore") { e.preventDefault(); S.add = null; location.hash = "#/wine/" + b.dataset.id; setTimeout(() => { S.modal = { kind: "more", wine: b.dataset.id }; render(); }, 0); }
   else if (a === "cropToggle" && S.add?.crop) {
@@ -552,7 +559,7 @@ app.addEventListener("submit", async e => {
       const photo = S.add.blob ? await uploadPhoto(S.add.blob) : null;
       const { qty: _q, price, date, ...wine } = d;
       const id = await rpc("add_wine", { p_cellar: S.cellar.id, p_wine: { ...wine, photo_path: photo }, p_qty: qty, p_price: numOrNull(price), p_date: date || null, p_note: null });
-      S.add = null; await loadCellar(); location.hash = "#/wine/" + id;
+      S.add = null; S.justAdded = id; await loadCellar(); location.hash = "#/wine/" + id;
     });
   }
   else if (kind === "edit") {
