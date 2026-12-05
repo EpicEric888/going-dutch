@@ -23,13 +23,15 @@ const PROMPT = `This is a photo of a wine bottle or label. Read it and reply wit
  "grapes": string or null,        // e.g. "Cabernet Sauvignon, Merlot"; you may infer the usual grapes for the appellation
  "drink_from": integer or null,   // year the wine is likely ready to drink
  "drink_until": integer or null,  // year it's likely past its best
+ "est_price_usd": number or null, // typical US retail price per 750 ml bottle today
  "confidence": "high", "medium" or "low",
  "label_box": {"x": number, "y": number, "w": number, "h": number} or null
 }
 Rules:
 - Only use what the label shows, plus well-known facts about the producer or appellation. Don't guess a vintage that isn't visible.
 - drink_from and drink_until are a typical window for this kind of wine and vintage. Leave them null if there's no vintage.
-- Don't include critic scores or prices.
+- Don't include critic scores.
+- est_price_usd: a rough typical US retail price for one bottle of this wine and vintage, based on what you know about it. Use null if you have no real idea; don't guess wildly.
 - label_box is the front label on the bottle (the paper or printed label with the wine's name), as fractions of the photo's width and height: x and y are the top-left corner, w and h the size, all between 0 and 1. Include the whole label with nothing cut off. If you can't tell where it is, use null.
 - If there's no wine label in the photo, reply {"error": "no_wine"}.`;
 
@@ -48,11 +50,14 @@ Deno.serve(async (req) => {
   const key = Deno.env.get("META_API_KEY");
   if (!key) return json({ error: "not_configured" }, 503);
 
-  let body: { image?: string; mediaType?: string };
+  let body: { mode?: string; wine?: Record<string, unknown>; image?: string; mediaType?: string };
   try { body = await req.json(); } catch (_) { return json({ error: "bad_request" }, 400); }
   const image = String(body.image ?? "");
   const mediaType = /^image\/(jpeg|png|webp)$/.test(body.mediaType ?? "") ? body.mediaType : "image/jpeg";
-  if (!image) return json({ error: "bad_request" }, 400);
+  const estimate = body.mode === "estimate";
+  const w = estimate && body.wine && typeof body.wine === "object" ? body.wine : null;
+  const desc = w ? ["producer", "name", "vintage", "appellation", "region", "country", "type"].map(k => w[k] ? `${k}: ${String(w[k]).slice(0, 120)}` : "").filter(Boolean).join("\n") : "";
+  if (estimate ? !desc : !image) return json({ error: "bad_request" }, 400);
   if (image.length > 11_000_000) return json({ error: "bad_image" }, 400);
 
   // same daily caps as receipt scans
@@ -64,12 +69,15 @@ Deno.serve(async (req) => {
   const verdict = gate.ok ? await gate.json() : "gate_error";
   if (verdict !== "ok") return json({ error: verdict }, verdict === "gate_error" ? 503 : 429);
 
+  const content = estimate
+    ? [{ type: "text", text: `Estimate the typical US retail price for one 750 ml bottle of this wine today. Reply with only JSON: {"est_price_usd": number or null}. Use null if you have no real idea; don't guess wildly.\n\n${desc}` }]
+    : [{ type: "text", text: PROMPT }, { type: "image_url", image_url: { url: `data:${mediaType};base64,${image}` } }];
   const res = await fetch("https://api.meta.ai/v1/chat/completions", {
     method: "POST",
     headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: Deno.env.get("META_MODEL") || "muse-spark-1.3",
-      messages: [{ role: "user", content: [{ type: "text", text: PROMPT }, { type: "image_url", image_url: { url: `data:${mediaType};base64,${image}` } }] }],
+      messages: [{ role: "user", content }],
       response_format: { type: "json_object" }, temperature: 0.1,
     }),
   });
@@ -96,11 +104,13 @@ Deno.serve(async (req) => {
     x = Math.max(0, x); yy = Math.max(0, yy); w = Math.min(1 - x, w); h = Math.min(1 - yy, h);
     return w > 0.08 && h > 0.08 ? { x, y: yy, w, h } : null;
   };
+  const price = (v: unknown) => { const n = Number(v); return isFinite(n) && n >= 3 && n <= 50000 ? Math.round(n * 100) / 100 : null; };
+  if (estimate) return json({ est_price_usd: price(data.est_price_usd) });
   const type = TYPES.split(", ").includes(String(data.type)) ? data.type : "red";
   return json({
     producer: s(data.producer, 120), name: s(data.name, 160), vintage: y(data.vintage), type,
     country: s(data.country, 60), region: s(data.region, 80), appellation: s(data.appellation, 100), grapes: s(data.grapes, 160),
     drink_from: y(data.drink_from), drink_until: y(data.drink_until), confidence: s(data.confidence, 10),
-    label_box: box(data.label_box),
+    label_box: box(data.label_box), est_price_usd: price(data.est_price_usd),
   });
 });
