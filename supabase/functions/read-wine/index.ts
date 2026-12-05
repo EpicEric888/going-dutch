@@ -23,12 +23,14 @@ const PROMPT = `This is a photo of a wine bottle or label. Read it and reply wit
  "grapes": string or null,        // e.g. "Cabernet Sauvignon, Merlot"; you may infer the usual grapes for the appellation
  "drink_from": integer or null,   // year the wine is likely ready to drink
  "drink_until": integer or null,  // year it's likely past its best
- "confidence": "high", "medium" or "low"
+ "confidence": "high", "medium" or "low",
+ "label_box": {"x": number, "y": number, "w": number, "h": number} or null
 }
 Rules:
 - Only use what the label shows, plus well-known facts about the producer or appellation. Don't guess a vintage that isn't visible.
 - drink_from and drink_until are a typical window for this kind of wine and vintage. Leave them null if there's no vintage.
 - Don't include critic scores or prices.
+- label_box is the front label on the bottle (the paper or printed label with the wine's name), as fractions of the photo's width and height: x and y are the top-left corner, w and h the size, all between 0 and 1. Include the whole label with nothing cut off. If you can't tell where it is, use null.
 - If there's no wine label in the photo, reply {"error": "no_wine"}.`;
 
 function parseJson(text: string) {
@@ -85,10 +87,20 @@ Deno.serve(async (req) => {
   }
   const s = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
   const y = (v: unknown) => { const x = parseInt(String(v)); return x >= 1800 && x <= 2200 ? x : null; };
+  // keep only a sensible box: inside the photo and not a tiny sliver
+  const box = (v: any) => {
+    if (!v || typeof v !== "object") return null;
+    let [x, yy, w, h] = [v.x, v.y, v.w, v.h].map(Number);
+    if (![x, yy, w, h].every(isFinite)) return null;
+    if ([x, yy, w, h].some(n => n > 1.5)) [x, yy, w, h] = [x / 1000, yy / 1000, w / 1000, h / 1000]; // some models answer in 0-1000
+    x = Math.max(0, x); yy = Math.max(0, yy); w = Math.min(1 - x, w); h = Math.min(1 - yy, h);
+    return w > 0.08 && h > 0.08 ? { x, y: yy, w, h } : null;
+  };
   const type = TYPES.split(", ").includes(String(data.type)) ? data.type : "red";
   return json({
     producer: s(data.producer, 120), name: s(data.name, 160), vintage: y(data.vintage), type,
     country: s(data.country, 60), region: s(data.region, 80), appellation: s(data.appellation, 100), grapes: s(data.grapes, 160),
     drink_from: y(data.drink_from), drink_until: y(data.drink_until), confidence: s(data.confidence, 10),
+    label_box: box(data.label_box),
   });
 });

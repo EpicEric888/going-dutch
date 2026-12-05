@@ -96,6 +96,19 @@ async function photoBlob(file) {
   c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
   return await new Promise(res => c.toBlob(res, "image/jpeg", 0.82));
 }
+// cut the photo down to the label, with a little margin; falls back to the full photo
+async function cropTo(blob, box) {
+  if (!box) return null;
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); });
+  const pad = 0.03;
+  const x0 = Math.max(0, box.x - pad), y0 = Math.max(0, box.y - pad);
+  const x1 = Math.min(1, box.x + box.w + pad), y1 = Math.min(1, box.y + box.h + pad);
+  const sw = Math.round((x1 - x0) * img.width), sh = Math.round((y1 - y0) * img.height);
+  if (sw < 120 || sh < 120 || (x1 - x0) * (y1 - y0) > 0.92) return null;
+  const c = document.createElement("canvas"); c.width = sw; c.height = sh;
+  c.getContext("2d").drawImage(img, Math.round(x0 * img.width), Math.round(y0 * img.height), sw, sh, 0, 0, sw, sh);
+  return await new Promise(res => c.toBlob(res, "image/jpeg", 0.88));
+}
 const blobToB64 = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(b); });
 async function readLabel(blob) {
   const { data, error } = await sb.functions.invoke("read-wine", { body: { image: await blobToB64(blob), mediaType: "image/jpeg" } });
@@ -317,7 +330,8 @@ function viewAdd() {
     body = `<div class="panel" style="text-align:center">${a.preview ? `<img src="${a.preview}" alt="" style="max-height:220px;border-radius:12px">` : ""}<div class="spinner"></div><p class="muted">Reading the label…</p></div>`;
   } else {
     const same = findSame(a.draft);
-    body = `${a.preview ? `<img src="${a.preview}" alt="" style="max-height:160px;border-radius:12px;display:block;margin:0 auto 12px">` : ""}
+    body = `${a.preview ? `<img src="${a.preview}" alt="" style="max-height:200px;max-width:100%;border-radius:12px;display:block;margin:0 auto ${a.crop ? 4 : 12}px">` : ""}
+      ${a.crop ? `<p style="text-align:center;margin:0 0 12px"><button class="linkbtn small" data-act="cropToggle">${a.blob === a.crop.blob ? "Use the full photo instead" : "Use just the label"}</button></p>` : ""}
       ${a.note ? `<p class="note">${esc(a.note)}</p>` : ""}
       ${same ? `<div class="note" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px">
         <span>You already have <b>${esc(titleOf(same))} ${same.vintage || ""}</b> (${same.qty} on the shelf).</span>
@@ -429,6 +443,9 @@ app.addEventListener("change", async e => {
       S.add = { stage: "reading", blob, preview: URL.createObjectURL(blob) }; render();
       try {
         const r = await readLabel(blob);
+        const crop = await cropTo(blob, r.label_box).catch(() => null);
+        if (crop) { S.add.full = { blob, preview: S.add.preview }; S.add.crop = { blob: crop, preview: URL.createObjectURL(crop) }; S.add.blob = crop; S.add.preview = S.add.crop.preview; }
+        delete r.label_box;
         S.add.draft = { ...r, qty: 1, currency: "USD", date: today() };
         S.add.note = r.confidence === "low" ? "The label was hard to read. Check the details below." : "";
       } catch (err) {
@@ -443,7 +460,10 @@ app.addEventListener("change", async e => {
     const id = t.dataset.photo, file = t.files[0];
     await act(async () => {
       const w = S.wines.find(x => x.id === id);
-      const path = await uploadPhoto(await photoBlob(file));
+      const full = await photoBlob(file);
+      let blob = full;
+      try { const r = await readLabel(full); blob = (await cropTo(full, r.label_box)) || full; } catch (err) { /* keep the full photo */ }
+      const path = await uploadPhoto(blob);
       await rpc("update_wine", { p_wine: id, p_data: { photo_path: path } });
       if (w?.photo_path) sb.storage.from("wine-photos").remove([w.photo_path]);
       await loadCellar();
@@ -471,6 +491,11 @@ app.addEventListener("click", async e => {
   else if (a === "signout") { await sb.auth.signOut(); location.hash = "#/"; }
   else if (a === "byhand") { S.add = { stage: "form", draft: { type: "red", qty: 1, currency: "USD", date: today() } }; render(); }
   else if (a === "gomore") { e.preventDefault(); S.add = null; location.hash = "#/wine/" + b.dataset.id; setTimeout(() => { S.modal = { kind: "more", wine: b.dataset.id }; render(); }, 0); }
+  else if (a === "cropToggle" && S.add?.crop) {
+    const f = app.querySelector('form[data-form="add"]'); if (f) S.add.draft = { ...S.add.draft, ...formData(f) };
+    const use = S.add.blob === S.add.crop.blob ? S.add.full : S.add.crop;
+    S.add.blob = use.blob; S.add.preview = use.preview; render();
+  }
   else if (a === "toggleEmpty") { S.showEmpty = !S.showEmpty; render(); }
   else if (a === "close") { S.modal = null; S.msg = ""; render(); }
   else if (a === "open") { S.modal = { kind: "open", wine: wineId, rating: null, date: today() }; render(); }
