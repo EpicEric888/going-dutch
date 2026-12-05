@@ -167,9 +167,11 @@ function stats() {
   const value = Object.entries(byCur).sort((a, b) => b[1] - a[1]).map(([c, v]) => money(Math.round(v), c)).join(" + ") || "–";
   const est = inStock.filter(w => w.price == null && w.est_price != null).reduce((a, w) => a + w.qty * Number(w.est_price), 0);
   const unpriced = inStock.filter(w => w.price == null && w.est_price == null);
+  const tot = { ...byCur }; if (est) tot.USD = (tot.USD || 0) + est;
+  const total = Object.entries(tot).sort((a, b) => b[1] - a[1]).map(([c, v]) => money(Math.round(v), c)).join(" + ") || "–";
   const ready = inStock.filter(w => { const x = windowOf(w); return x && x.rank <= 2; }).reduce((a, w) => a + w.qty, 0);
   const soon = inStock.filter(w => { const x = windowOf(w); return x && x.rank <= 1; }).reduce((a, w) => a + w.qty, 0);
-  return { bottles, wines: inStock.length, value, est, unpriced, ready, soon };
+  return { bottles, wines: inStock.length, value, est, total, unpriced, ready, soon };
 }
 
 function wineCard(w) {
@@ -204,8 +206,7 @@ function viewCellar() {
     <div class="kpis">
       <div class="kpi"><div class="n">${st.bottles}</div><div class="l">bottles</div></div>
       <div class="kpi"><div class="n">${st.wines}</div><div class="l">different wines</div></div>
-      ${st.value === "–" && st.est ? `<div class="kpi"><div class="n">~${money(Math.round(st.est), "USD")}</div><div class="l">estimated value, no prices entered yet</div></div>`
-        : `<div class="kpi"><div class="n">${st.value}</div><div class="l">paid for what's left${st.est ? `<br><span title="Estimated for bottles with no price">+ ~${money(Math.round(st.est), "USD")} estimated</span>` : ""}</div></div>`}
+      <div class="kpi" title="What you paid where you entered a price, otherwise the estimate"><div class="n">${st.total}</div><div class="l">estimated value${st.unpriced.length ? `<br><span>${st.unpriced.reduce((a, w) => a + w.qty, 0)} without a price</span>` : ""}</div></div>
       <div class="kpi"><div class="n">${st.ready}</div><div class="l">ready to drink${st.soon ? `, <span style="color:var(--warn)">${st.soon} soon</span>` : ""}</div></div>
     </div>
     ${S.wines.length ? `<div class="tools"><input class="fi" type="search" placeholder="Search producer, region, grape…" value="${esc(S.q)}" data-f="q">
