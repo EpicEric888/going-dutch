@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>/* back from Google sign-in on the wine page: if Supabase sent us to the home page, continue to /wine */
+try { var w = +localStorage.getItem("wine.oauth"); if (w && Date.now() - w < 6e5 && /access_token|[?&]code=|error_description/.test(location.hash + location.search)) location.replace("/wine/" + location.search + location.hash); } catch (e) {}</script>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Split a group bill by what everyone actually ordered. Snap the receipt, share the link, friends tap their own items.">
