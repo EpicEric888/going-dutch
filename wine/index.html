@@ -57,7 +57,9 @@
   @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
 
   .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
-  .tools input[type=search] { flex: 1 1 200px; }
+  .tools input[type=search] { flex: 1 1 100%; }
+  .tools select.fi { flex: 1 1 140px; max-width: 260px; }
+  @media (min-width: 720px) { .tools input[type=search] { flex-basis: 260px; } }
   .fi { width: 100%; border: 1px solid var(--line); background: var(--bg); border-radius: 11px; padding: 10px 12px; min-width: 0; }
   .fi:focus { outline: 2px solid var(--wine); outline-offset: -1px; }
   select.fi { width: auto; }
@@ -133,7 +135,7 @@
 <div class="wrap" id="app"><div class="spinner"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="../js/config.js?v=10"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 <script>
   window.goatcounter = { path: p => "/wine" + (location.hash.replace(/^#/, "").replace(/\/wine\/[^/]+/, "/wine/x").replace(/\/join\/.*/, "/join") || "/") };
 </script>

@@ -18,7 +18,7 @@ const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "MXN"];
 
 const S = {
   user: null, loading: true, cellars: [], cellar: null, members: [], wines: [], events: [], photos: {},
-  q: "", type: "all", sort: "window", showEmpty: false, modal: null, add: null, msg: "", busy: false
+  q: "", type: "all", country: "all", sort: "window", showEmpty: false, modal: null, add: null, msg: "", busy: false
 };
 
 /* ---------- helpers ---------- */
@@ -188,6 +188,7 @@ function viewCellar() {
   const st = stats();
   const q = norm(S.q);
   let list = S.wines.filter(w => (S.showEmpty || w.qty > 0) &&
+    (S.country === "all" || (w.country || "Unknown") === S.country) &&
     (S.type === "all" || (S.type === "ready" ? (windowOf(w)?.rank ?? 9) <= 2 : w.type === S.type)) &&
     (!q || norm([w.producer, w.name, w.vintage, w.region, w.appellation, w.country, w.grapes, w.bought_where].join(" ")).includes(q)));
   const by = {
@@ -200,6 +201,8 @@ function viewCellar() {
     qty: (a, b) => b.qty - a.qty
   };
   list.sort((a, b) => (by[S.sort] || by.window)(a, b) || titleOf(a).localeCompare(titleOf(b)));
+  const byCountry = {}; S.wines.filter(w => S.showEmpty || w.qty > 0).forEach(w => { const c = w.country || "Unknown"; byCountry[c] = (byCountry[c] || 0) + 1; });
+  const countries = Object.keys(byCountry).sort((a, b) => byCountry[b] - byCountry[a] || a.localeCompare(b));
   const types = TYPES.filter(t => S.wines.some(w => w.type === t.id && (S.showEmpty || w.qty > 0)));
   const chip = (id, label) => `<button class="chip" data-type="${id}" aria-pressed="${S.type === id}">${label}</button>`;
   return `${header("cellar")}
@@ -210,7 +213,8 @@ function viewCellar() {
       <div class="kpi"><div class="n">${st.ready}</div><div class="l">ready to drink${st.soon ? `, <span style="color:var(--warn)">${st.soon} soon</span>` : ""}</div></div>
     </div>
     ${S.wines.length ? `<div class="tools"><input class="fi" type="search" placeholder="Search producer, region, grape…" value="${esc(S.q)}" data-f="q">
-      <select class="fi" data-f="sort" aria-label="Sort">${[["window", "Drink soonest"], ["recent", "Recently changed"], ["name", "Name"], ["vintage", "Oldest vintage"], ["price", "Price"], ["rating", "Our rating"], ["qty", "Most bottles"]].map(([v, l]) => `<option value="${v}" ${S.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <select class="fi" data-f="sort" aria-label="Sort">${[["window", "Drink soonest"], ["recent", "Recently changed"], ["name", "Name"], ["vintage", "Oldest vintage"], ["price", "Price"], ["rating", "Our rating"], ["qty", "Most bottles"]].map(([v, l]) => `<option value="${v}" ${S.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      ${countries.length > 1 ? `<select class="fi" data-f="country" aria-label="Country"><option value="all">All countries</option>${countries.map(c => `<option value="${esc(c)}" ${S.country === c ? "selected" : ""}>${esc(c)} (${byCountry[c]})</option>`).join("")}</select>` : ""}</div>
     <div class="chips">${chip("all", "All")}${chip("ready", "Ready to drink")}${types.map(t => chip(t.id, t.name)).join("")}</div>
     <div class="list">${list.map(wineCard).join("") || `<div class="empty-state">Nothing matches.</div>`}</div>
     ${st.unpriced.length ? `<p style="text-align:center;margin-bottom:0"><button class="linkbtn" data-act="estimateAll" ${S.busy ? "disabled" : ""}>${S.estimating ? esc(S.estimating) : `Estimate prices for ${st.unpriced.length} ${st.unpriced.length === 1 ? "wine" : "wines"} with no price`}</button></p>` : ""}
@@ -456,6 +460,7 @@ app.addEventListener("input", e => {
 app.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.f === "sort") { S.sort = t.value; render(); return; }
+  if (t.dataset.f === "country") { S.country = t.value; render(); return; }
   if (t.matches("[data-label]") && t.files[0]) {
     const file = t.files[0];
     S.msg = "";
