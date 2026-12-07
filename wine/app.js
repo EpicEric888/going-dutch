@@ -8,11 +8,13 @@ const app = document.getElementById("app");
 const YEAR = new Date().getFullYear();
 
 const TYPES = [
-  { id: "red", name: "Red", color: "#8E2340" }, { id: "white", name: "White", color: "#E3C66B" },
-  { id: "rose", name: "Rosé", color: "#E9A0A8" }, { id: "sparkling", name: "Sparkling", color: "#D9C98A" },
-  { id: "dessert", name: "Dessert", color: "#C98A2E" }, { id: "fortified", name: "Fortified", color: "#6B2A1F" },
-  { id: "orange", name: "Orange", color: "#D98A3D" }, { id: "other", name: "Other", color: "#9A8F90" }
+  { id: "red", name: "Red", color: "var(--t-red)" }, { id: "white", name: "White", color: "var(--t-white)" },
+  { id: "rose", name: "Rosé", color: "var(--t-rose)" }, { id: "sparkling", name: "Sparkling", color: "var(--t-sparkling)" },
+  { id: "dessert", name: "Dessert", color: "var(--t-dessert)" }, { id: "fortified", name: "Fortified", color: "var(--t-fortified)" },
+  { id: "orange", name: "Orange", color: "var(--t-orange)" }, { id: "other", name: "Other", color: "var(--t-other)" }
 ];
+// chart order keeps neighbouring colors easy to tell apart (checked for color blindness)
+const CHART_ORDER = ["red", "sparkling", "white", "rose", "dessert", "fortified", "orange", "other"];
 const typeOf = id => TYPES.find(t => t.id === id) || TYPES[TYPES.length - 1];
 const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "MXN"];
 // show values in dollars or euros; rates are per 1 USD (ECB rates via frankfurter, cached a day; rough fallback if offline)
@@ -65,13 +67,31 @@ function ratingOf(wineId) {
   const r = S.events.filter(e => e.wine_id === wineId && e.kind === "opened" && e.rating);
   return r.length ? r.reduce((a, e) => a + e.rating, 0) / r.length : null;
 }
+// ranks drive "drink soonest": 0 past window, 1 drink now (past peak or ending soon), 1.5 at its best, 2 ready, 3 not yet
 function windowOf(w) {
-  const f = w.drink_from, u = w.drink_until;
-  if (!f && !u) return null;
-  if (f && YEAR < f) return { cls: "hold", text: `Hold until ${f}`, rank: 3 };
+  const f = w.drink_from, u = w.drink_until, pf = w.peak_from, pu = w.peak_until;
+  if (!f && !u && !pf && !pu) return null;
   if (u && YEAR > u) return { cls: "warn", text: `Past its window (${u})`, rank: 0 };
-  if (u && u - YEAR <= 1) return { cls: "warn", text: `Drink by ${u}`, rank: 1 };
+  if (pu && YEAR > pu) return { cls: "warn", text: u ? `Past its best, drink by ${u}` : "Past its best", rank: 1 };
+  if (u && u - YEAR <= 1 && !(pu && pu >= u)) return { cls: "warn", text: `Drink by ${u}`, rank: 1 };
+  if (pf && pu && YEAR >= pf) return { cls: "peak", text: pu === YEAR ? `At its best, ${YEAR} is the last good year` : `At its best until ${pu}`, rank: 1.5 };
+  if (f && YEAR < f) return { cls: "hold", text: `Hold until ${f}${pf ? `, best ${pf}–${pu || ""}` : ""}`, rank: 3 };
+  if (pf && YEAR < pf) return { cls: "ok", text: `Ready, best from ${pf}`, rank: 2 };
   return { cls: "ok", text: u ? `Ready, until ${u}` : "Ready", rank: 2 };
+}
+// timeline: drinking window as a track, best years darker, a marker for this year
+function timeline(w) {
+  const f = w.drink_from || w.peak_from, u = w.drink_until || w.peak_until;
+  if (!f || !u || u < f) return "";
+  const lo = Math.min(f, YEAR) - 1, hi = Math.max(u, YEAR) + 1, span = hi - lo;
+  const pos = y => ((y - lo) / span * 100).toFixed(2) + "%";
+  const wid = (a, b) => ((b - a + 1) / span * 100).toFixed(2) + "%";
+  const pf = w.peak_from, pu = w.peak_until;
+  return `<div class="tl" role="img" aria-label="Drinking window ${f} to ${u}${pf ? `, best ${pf} to ${pu}` : ""}, now ${YEAR}">
+    <div class="tl-track"><div class="tl-win" style="left:${pos(f)};width:${wid(f, u)}"></div>
+      ${pf && pu ? `<div class="tl-peak" style="left:${pos(pf)};width:${wid(pf, pu)}"></div>` : ""}
+      <div class="tl-now" style="left:calc(${pos(YEAR)} + ${(0.5 / span * 100).toFixed(2)}%)"><span>${YEAR}</span></div></div>
+    <div class="tl-axis"><span>${f}</span>${pf && pu ? `<span class="tl-best">Best ${pf === pu ? pf : `${pf}–${pu}`}</span>` : ""}<span>${u}</span></div></div>`;
 }
 const ICON = {
   glass: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10c0 6-2 9-5 9s-5-3-5-9zM12 12v8M8 21h8"/></svg>',
@@ -196,6 +216,30 @@ function stats() {
   return { bottles, wines: inStock.length, value, est, total, unpriced, ready, soon };
 }
 
+// what's on the shelf: one segmented bar by type, or ranked bars by country (bottles, not wines)
+function shelfChart() {
+  const inStock = S.wines.filter(w => w.qty > 0);
+  const total = inStock.reduce((a, w) => a + w.qty, 0);
+  if (total < 2) return "";
+  const mode = S.chart || "type";
+  const pct = n => Math.round(n / total * 100) + "%";
+  const tog = `<span class="seg" role="tablist">${[["type", "Type"], ["country", "Country"]].map(([k, l]) => `<button role="tab" data-chart="${k}" aria-selected="${mode === k}">${l}</button>`).join("")}</span>`;
+  let body;
+  if (mode === "type") {
+    const rows = CHART_ORDER.map(id => ({ t: typeOf(id), n: inStock.filter(w => w.type === id).reduce((a, w) => a + w.qty, 0) })).filter(r => r.n);
+    body = `<div class="sbar">${rows.map(r => `<button class="sbar-seg" data-type="${r.t.id}" style="flex:${r.n};background:${r.t.color}" title="${r.t.name}: ${r.n} ${r.n === 1 ? "bottle" : "bottles"} (${pct(r.n)})" aria-label="${r.t.name}, ${r.n} bottles"></button>`).join("")}</div>
+      <div class="legend">${rows.map(r => `<button class="leg" data-type="${r.t.id}" aria-pressed="${S.type === r.t.id}"><span class="sw" style="background:${r.t.color}"></span>${r.t.name} <b>${r.n}</b> <span class="muted">${pct(r.n)}</span></button>`).join("")}</div>`;
+  } else {
+    const by = {}; inStock.forEach(w => { const c = w.country || "Unknown"; by[c] = (by[c] || 0) + w.qty; });
+    const rows = Object.entries(by).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const max = rows[0][1];
+    body = `<div class="hbars">${rows.map(([c, n]) => `<button class="hrow" data-country="${esc(c)}" aria-pressed="${S.country === c}" title="${esc(c)}: ${n} ${n === 1 ? "bottle" : "bottles"} (${pct(n)})">
+      <span class="hname">${esc(c)}</span><span class="htrack"><span class="hbar" style="width:${(n / max * 100).toFixed(1)}%"></span></span><span class="hval">${n}</span></button>`).join("")}</div>`;
+  }
+  return `<section class="panel shelf"><div class="shelf-head"><h2 class="serif">On the shelf</h2>${tog}</div>${body}
+    <div class="muted small" style="margin-top:6px">${total} bottles. Tap to filter${S.type !== "all" || S.country !== "all" ? ` · <button class="linkbtn small" data-act="clearFilters">Clear filters</button>` : ""}</div></section>`;
+}
+
 function wineCard(w) {
   const t = typeOf(w.type), r = ratingOf(w.id), win = windowOf(w), ph = w.photo_path && S.photos[w.photo_path];
   return `<a class="wcard${w.qty ? "" : " empty"}" href="#/wine/${w.id}">
@@ -234,6 +278,7 @@ function viewCellar() {
       <div class="kpi" title="What you paid where you entered a price, otherwise the estimate"><div class="n">${st.total}</div><div class="l">estimated value <span class="curtog">${VIEW_CURS.map(c => `<button data-cur="${c}" aria-pressed="${S.cur === c}">${c === "USD" ? "$" : "€"}</button>`).join("")}</span>${st.unpriced.length ? `<br><span>${st.unpriced.reduce((a, w) => a + w.qty, 0)} without a price</span>` : ""}</div></div>
       <div class="kpi"><div class="n">${st.ready}</div><div class="l">ready to drink${st.soon ? `, <span style="color:var(--warn)">${st.soon} soon</span>` : ""}</div></div>
     </div>
+    ${shelfChart()}
     ${S.wines.length ? `<div class="tools"><input class="fi" type="search" placeholder="Search producer, region, grape…" value="${esc(S.q)}" data-f="q">
       <select class="fi" data-f="sort" aria-label="Sort">${[["window", "Drink soonest"], ["recent", "Recently changed"], ["name", "Name"], ["vintage", "Oldest vintage"], ["price", "Price"], ["rating", "Our rating"], ["qty", "Most bottles"]].map(([v, l]) => `<option value="${v}" ${S.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       ${countries.length > 1 ? `<select class="fi" data-f="country" aria-label="Country"><option value="all">All countries</option>${countries.map(c => `<option value="${esc(c)}" ${S.country === c ? "selected" : ""}>${esc(c)} (${byCountry[c]})</option>`).join("")}</select>` : ""}</div>
@@ -273,7 +318,7 @@ function viewWine(id) {
         <dl class="facts">
           ${fact("Our rating", r ? `${stars(r)} <span class="muted small">${r.toFixed(1)} from ${evs.filter(e => e.kind === "opened" && e.rating).length}</span>` : "")}
           ${fact("Official score", esc(w.official_score))}
-          ${fact("Drinking window", win ? `<span class="win ${win.cls}">${win.text}</span>${w.drink_from && w.drink_until ? ` <span class="muted small">(${w.drink_from}–${w.drink_until})</span>` : ""}` : "")}
+          ${fact("When to drink", win ? `<span class="win ${win.cls}">${win.text}</span>${timeline(w)}` : "")}
           ${fact("Grapes", esc(w.grapes))}
           ${fact("Region", esc([w.appellation, w.region, w.country].filter(Boolean).join(", ")))}
           ${fact("Price paid", w.price != null ? `${money(w.price, w.currency)}${w.currency !== S.cur ? ` <span class="muted">(≈ ${money(conv(w.price, w.currency), S.cur)})</span>` : ""} <span class="muted small">per bottle${evs.filter(e => e.kind === "added" && e.price != null).length > 1 ? ", average" : ""}</span>` : "")}
@@ -355,6 +400,7 @@ function wineForm(d, opts = {}) {
     : `<label>Price per bottle<div style="display:flex;gap:6px"><input class="fi" name="price" value="${v("price")}" inputmode="decimal"><select class="fi" name="currency">${CURRENCIES.map(c => `<option ${d.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></label>
       ${inp("bought_where", "Bought at", 'maxlength="120"')}`}
     ${inp("official_score", "Official score", 'maxlength="80" placeholder="e.g. WS 93, Vivino 4.2"')}
+    <label>Best years<div style="display:flex;gap:6px;align-items:center"><input class="fi" name="peak_from" value="${v("peak_from")}" inputmode="numeric" maxlength="4" placeholder="From"><span class="muted">to</span><input class="fi" name="peak_until" value="${v("peak_until")}" inputmode="numeric" maxlength="4" placeholder="Until"></div></label>
     <label>Drinking window<div style="display:flex;gap:6px;align-items:center"><input class="fi" name="drink_from" value="${v("drink_from")}" inputmode="numeric" maxlength="4" placeholder="From"><span class="muted">to</span><input class="fi" name="drink_until" value="${v("drink_until")}" inputmode="numeric" maxlength="4" placeholder="Until"></div></label>
     <label class="full">Notes<textarea class="fi" name="notes" rows="2" maxlength="2000">${v("notes")}</textarea></label>
     <div class="full" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
@@ -471,7 +517,7 @@ async function act(fn) {
 const numOrNull = v => { const s = String(v ?? "").replace(",", ".").trim(); if (!s) return null; const n = Number(s); return isFinite(n) ? n : null; };
 function formData(f) {
   const d = Object.fromEntries(new FormData(f).entries());
-  ["vintage", "drink_from", "drink_until"].forEach(k => { if (k in d) { const n = parseInt(d[k]); d[k] = n >= 1800 && n <= 2200 ? n : null; } });
+  ["vintage", "drink_from", "drink_until", "peak_from", "peak_until"].forEach(k => { if (k in d) { const n = parseInt(d[k]); d[k] = n >= 1800 && n <= 2200 ? n : null; } });
   return d;
 }
 
@@ -521,10 +567,14 @@ app.addEventListener("change", async e => {
 });
 
 app.addEventListener("click", async e => {
+  const chartBtn = e.target.closest("[data-chart]");
+  if (chartBtn) { S.chart = chartBtn.dataset.chart; render(); return; }
+  const ctry = e.target.closest("[data-country]");
+  if (ctry) { S.country = S.country === ctry.dataset.country ? "all" : ctry.dataset.country; render(); return; }
   const curBtn = e.target.closest("[data-cur]");
   if (curBtn) { S.cur = curBtn.dataset.cur; try { localStorage.setItem("wine.cur", S.cur); } catch (err) {} render(); return; }
   const typeChip = e.target.closest("[data-type]");
-  if (typeChip) { S.type = typeChip.dataset.type; render(); return; }
+  if (typeChip) { S.type = typeChip.matches(".chip") || S.type !== typeChip.dataset.type ? typeChip.dataset.type : "all"; render(); return; }
   const rateBtn = e.target.closest("[data-rate]");
   if (rateBtn && S.modal) {
     const form = rateBtn.closest("form"); if (form) { S.modal.note = form.note.value; S.modal.occasion = form.occasion.value; S.modal.date = form.date.value; }
@@ -564,6 +614,7 @@ app.addEventListener("click", async e => {
       if (failed) S.msg = `${failed} couldn't be estimated.`;
     });
   }
+  else if (a === "clearFilters") { S.type = "all"; S.country = "all"; render(); }
   else if (a === "toggleEmpty") { S.showEmpty = !S.showEmpty; render(); }
   else if (a === "close") { S.modal = null; S.msg = ""; render(); }
   else if (a === "open") { S.modal = { kind: "open", wine: wineId, rating: null, date: today() }; render(); }

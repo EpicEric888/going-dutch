@@ -27,13 +27,15 @@ const prompt = (m: { where: string }) => `This is a photo of a wine bottle or la
  "grapes": string or null,        // e.g. "Cabernet Sauvignon, Merlot"; you may infer the usual grapes for the appellation
  "drink_from": integer or null,   // year the wine is likely ready to drink
  "drink_until": integer or null,  // year it's likely past its best
+ "peak_from": integer or null,    // first year it's at its best
+ "peak_until": integer or null,   // last year it's at its best
  "est_price": number or null,     // see rules
  "confidence": "high", "medium" or "low",
  "label_box": {"x": number, "y": number, "w": number, "h": number} or null
 }
 Rules:
 - Only use what the label shows, plus well-known facts about the producer or appellation. Don't guess a vintage that isn't visible.
-- drink_from and drink_until are a typical window for this kind of wine and vintage. Leave them null if there's no vintage.
+- drink_from and drink_until are a typical window for this kind of wine and vintage. peak_from and peak_until are the narrower stretch inside that window when it's at its best. For non-vintage wines meant to be drunk young (most sparkling, rosé and simple whites), give a short window starting this year (${new Date().getFullYear()}). Otherwise leave them null if there's no vintage.
 - Don't include critic scores.
 - est_price: the ${m.where}, for one 750 ml bottle of this wine and vintage today, based on what you know about it. Don't convert from another country's price. Use null if you have no real idea; don't guess wildly.
 - label_box is the front label on the bottle (the paper or printed label with the wine's name), as fractions of the photo's width and height: x and y are the top-left corner, w and h the size, all between 0 and 1. Include the whole label with nothing cut off. If you can't tell where it is, use null.
@@ -117,7 +119,7 @@ Deno.serve(async (req) => {
   return json({
     producer: s(data.producer, 120), name: s(data.name, 160), vintage: y(data.vintage), type,
     country: s(data.country, 60), region: s(data.region, 80), appellation: s(data.appellation, 100), grapes: s(data.grapes, 160),
-    drink_from: y(data.drink_from), drink_until: y(data.drink_until), confidence: s(data.confidence, 10),
+    drink_from: y(data.drink_from), drink_until: y(data.drink_until), peak_from: y(data.peak_from), peak_until: y(data.peak_until), confidence: s(data.confidence, 10),
     label_box: box(data.label_box), est_price: est, est_currency: est == null ? null : mk.cur,
   });
 });
