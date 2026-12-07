@@ -133,17 +133,19 @@ async function cropTo(blob, box) {
 }
 const blobToB64 = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(b); });
 async function readLabel(blob) {
-  const { data, error } = await sb.functions.invoke("read-wine", { body: { image: await blobToB64(blob), mediaType: "image/jpeg" } });
+  const { data, error } = await sb.functions.invoke("read-wine", { body: { image: await blobToB64(blob), mediaType: "image/jpeg", market: market() } });
   if (error) { let code = "upstream"; try { code = (await error.context.json()).error || code; } catch (e) {} throw { code }; }
   return data;
 }
 async function estimatePrice(w) {
   const wine = { producer: w.producer, name: w.name, vintage: w.vintage, appellation: w.appellation, region: w.region, country: w.country, type: w.type };
-  const { data, error } = await sb.functions.invoke("read-wine", { body: { mode: "estimate", wine } });
+  const { data, error } = await sb.functions.invoke("read-wine", { body: { mode: "estimate", market: market(), wine } });
   if (error) { let code = "upstream"; try { code = (await error.context.json()).error || code; } catch (e) {} throw { code }; }
-  return data?.est_price_usd ?? null;
+  return data?.est_price != null ? { est_price: data.est_price, est_currency: data.est_currency || "USD" } : null;
 }
-const estText = w => w.price == null && w.est_price != null ? `~${money(Math.round(conv(w.est_price, "USD")), S.cur)} est.` : "";
+const market = () => S.cur === "EUR" ? "NL" : "US";
+const estIn = w => conv(w.est_price, w.est_currency || "USD");
+const estText = w => w.price == null && w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)} est.` : "";
 async function uploadPhoto(blob) {
   const path = `${S.cellar.id}/${crypto.randomUUID()}.jpg`;
   const { error } = await sb.storage.from("wine-photos").upload(path, blob, { contentType: "image/jpeg" });
@@ -185,7 +187,7 @@ function stats() {
   const inStock = S.wines.filter(w => w.qty > 0);
   const bottles = inStock.reduce((a, w) => a + w.qty, 0);
   const paid = inStock.filter(w => w.price != null).reduce((a, w) => a + w.qty * conv(w.price, w.currency), 0);
-  const est = inStock.filter(w => w.price == null && w.est_price != null).reduce((a, w) => a + w.qty * conv(w.est_price, "USD"), 0);
+  const est = inStock.filter(w => w.price == null && w.est_price != null).reduce((a, w) => a + w.qty * estIn(w), 0);
   const unpriced = inStock.filter(w => w.price == null && w.est_price == null);
   const value = paid ? money(Math.round(paid), S.cur) : "–";
   const total = paid || est ? money(Math.round(paid + est), S.cur) : "–";
@@ -215,7 +217,7 @@ function viewCellar() {
     recent: (a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""),
     name: (a, b) => titleOf(a).localeCompare(titleOf(b)),
     vintage: (a, b) => (a.vintage || 9999) - (b.vintage || 9999),
-    price: (a, b) => (conv(b.price ?? b.est_price, b.price != null ? b.currency : "USD") || 0) - (conv(a.price ?? a.est_price, a.price != null ? a.currency : "USD") || 0),
+    price: (a, b) => ((b.price != null ? conv(b.price, b.currency) : estIn(b)) || 0) - ((a.price != null ? conv(a.price, a.currency) : estIn(a)) || 0),
     rating: (a, b) => (ratingOf(b.id) || 0) - (ratingOf(a.id) || 0),
     window: (a, b) => (windowOf(a)?.rank ?? 9) - (windowOf(b)?.rank ?? 9) || (a.drink_until || 9999) - (b.drink_until || 9999),
     qty: (a, b) => b.qty - a.qty
@@ -275,7 +277,7 @@ function viewWine(id) {
           ${fact("Grapes", esc(w.grapes))}
           ${fact("Region", esc([w.appellation, w.region, w.country].filter(Boolean).join(", ")))}
           ${fact("Price paid", w.price != null ? `${money(w.price, w.currency)}${w.currency !== S.cur ? ` <span class="muted">(≈ ${money(conv(w.price, w.currency), S.cur)})</span>` : ""} <span class="muted small">per bottle${evs.filter(e => e.kind === "added" && e.price != null).length > 1 ? ", average" : ""}</span>` : "")}
-          ${w.price == null ? fact("Estimated value", w.est_price != null ? `~${money(Math.round(conv(w.est_price, "USD")), S.cur)} <span class="muted small">per bottle, typical retail (a rough guess, not what you paid)</span> <button class="linkbtn small" data-act="estimate">Redo</button>` : `<button class="linkbtn" data-act="estimate" ${S.busy ? "disabled" : ""}>Estimate price</button>`) : ""}
+          ${w.price == null ? fact("Estimated value", w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)}${(w.est_currency || "USD") !== S.cur ? ` <span class="muted">(${money(w.est_price, w.est_currency || "USD")})</span>` : ""} <span class="muted small">per bottle, typical ${w.est_currency === "EUR" ? "Dutch" : "US"} store price (a rough guess, not what you paid)</span> <button class="linkbtn small" data-act="estimate">Redo</button>` : `<button class="linkbtn" data-act="estimate" ${S.busy ? "disabled" : ""}>Estimate price</button>`) : ""}
           ${fact("Bought at", esc(w.bought_where))}
           ${fact("Location", esc(w.location))}
           ${fact("Notes", esc(w.notes).replace(/\n/g, "<br>"))}
@@ -347,7 +349,7 @@ function wineForm(d, opts = {}) {
     ${inp("appellation", "Appellation", 'maxlength="100"')}
     ${inp("grapes", "Grapes", 'maxlength="160"')}
     ${opts.stock ? `${inp("qty", "Bottles", 'inputmode="numeric" required')}
-      <label>Price per bottle${d.est_price ? ` <span class="muted" style="font-weight:400">(est. ~${money(d.est_price, "USD")} if left blank)</span>` : ""}<div style="display:flex;gap:6px"><input class="fi" name="price" value="${v("price")}" inputmode="decimal" placeholder="${d.est_price ? "Leave blank to use estimate" : "0.00"}"><select class="fi" name="currency">${CURRENCIES.map(c => `<option ${d.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></label>
+      <label>Price per bottle${d.est_price ? ` <span class="muted" style="font-weight:400">(est. ~${money(d.est_price, d.est_currency || "USD")} if left blank)</span>` : ""}<div style="display:flex;gap:6px"><input class="fi" name="price" value="${v("price")}" inputmode="decimal" placeholder="${d.est_price ? "Leave blank to use estimate" : "0.00"}"><select class="fi" name="currency">${CURRENCIES.map(c => `<option ${d.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></label>
       ${inp("bought_where", "Bought at", 'maxlength="120" placeholder="Store, winery, gift…"')}
       ${inp("date", "Date added", 'type="date"')}`
     : `<label>Price per bottle<div style="display:flex;gap:6px"><input class="fi" name="price" value="${v("price")}" inputmode="decimal"><select class="fi" name="currency">${CURRENCIES.map(c => `<option ${d.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></label>
@@ -492,7 +494,7 @@ app.addEventListener("change", async e => {
         const r = await readLabel(blob);
         const crop = await cropTo(blob, r.label_box).catch(() => null);
         if (crop) { S.add.full = { blob, preview: S.add.preview }; S.add.crop = { blob: crop, preview: URL.createObjectURL(crop) }; S.add.blob = crop; S.add.preview = S.add.crop.preview; }
-        delete r.label_box; r.est_price = r.est_price_usd; delete r.est_price_usd;
+        delete r.label_box;
         S.add.draft = { ...r, qty: 1, currency: S.cur, date: today() };
         S.add.note = r.confidence === "low" ? "The label was hard to read. Check the details below." : "";
       } catch (err) {
@@ -548,14 +550,14 @@ app.addEventListener("click", async e => {
   }
   else if (a === "estimate" && wineId) {
     const w = S.wines.find(x => x.id === wineId);
-    await act(async () => { const est = await estimatePrice(w); if (est == null) throw { code: "no_estimate" }; await rpc("update_wine", { p_wine: w.id, p_data: { est_price: est } }); await loadCellar(); });
+    await act(async () => { const est = await estimatePrice(w); if (est == null) throw { code: "no_estimate" }; await rpc("update_wine", { p_wine: w.id, p_data: est }); await loadCellar(); });
   }
   else if (a === "estimateAll") {
     const todo = stats().unpriced; let done = 0, failed = 0;
     await act(async () => {
       for (const w of todo) {
         S.estimating = `Estimating ${done + failed + 1} of ${todo.length}…`; render();
-        try { const est = await estimatePrice(w); if (est != null) { await rpc("update_wine", { p_wine: w.id, p_data: { est_price: est } }); done++; } else failed++; }
+        try { const est = await estimatePrice(w); if (est != null) { await rpc("update_wine", { p_wine: w.id, p_data: est }); done++; } else failed++; }
         catch (err) { if (/limit|rate_limited/.test(err?.code || "")) { S.estimating = null; throw err; } failed++; }
       }
       S.estimating = null; await loadCellar();
@@ -617,7 +619,7 @@ app.addEventListener("submit", async e => {
     await act(async () => {
       const photo = S.add.blob ? await uploadPhoto(S.add.blob) : null;
       const { qty: _q, price, date, ...wine } = d;
-      const id = await rpc("add_wine", { p_cellar: S.cellar.id, p_wine: { ...wine, photo_path: photo, est_price: S.add.draft.est_price ?? null }, p_qty: qty, p_price: numOrNull(price), p_date: date || null, p_note: null });
+      const id = await rpc("add_wine", { p_cellar: S.cellar.id, p_wine: { ...wine, photo_path: photo, est_price: S.add.draft.est_price ?? null, est_currency: S.add.draft.est_currency || "USD" }, p_qty: qty, p_price: numOrNull(price), p_date: date || null, p_note: null });
       S.add = null; S.justAdded = id; await loadCellar(); location.hash = "#/wine/" + id;
     });
   }
