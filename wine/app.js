@@ -175,6 +175,13 @@ async function estimatePrice(w) {
 }
 const market = () => S.cur === "EUR" ? "NL" : "US";
 const estIn = w => conv(w.est_price, w.est_currency || "USD") * (Number(w.bottle_ml || 750) / 750);
+// how today's estimate compares with what was paid, in the view currency; skipped when they're within 5%
+function valueDiff(w) {
+  if (w.price == null || w.est_price == null) return "";
+  const paid = conv(w.price, w.currency), est = estIn(w), d = est - paid;
+  if (!paid || Math.abs(d) / paid < 0.05) return `<div class="small muted">About what you paid</div>`;
+  return `<div class="small" style="color:${d > 0 ? "var(--ok)" : "var(--muted)"}">${d > 0 ? "▲" : "▼"} ~${money(Math.round(Math.abs(d)), S.cur)} ${d > 0 ? "more" : "less"} than you paid (${d > 0 ? "+" : "−"}${Math.round(Math.abs(d) / paid * 100)}%)</div>`;
+}
 const estText = w => w.price == null && w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)} est.` : "";
 async function uploadPhoto(blob) {
   const path = `${S.cellar.id}/${crypto.randomUUID()}.jpg`;
@@ -336,8 +343,8 @@ function viewWine(id) {
           ${fact("Bottle size", Number(w.bottle_ml || 750) !== 750 ? sizeShort(Number(w.bottle_ml)) + ` <span class="muted small">(${w.bottle_ml} ml)</span>` : "")}
           ${fact("Grapes", esc(w.grapes))}
           ${fact("Region", esc([w.appellation, w.region, w.country].filter(Boolean).join(", ")))}
-          ${fact("Price paid", w.price != null ? `${money(w.price, w.currency)}${w.currency !== S.cur ? ` <span class="muted">(≈ ${money(conv(w.price, w.currency), S.cur)})</span>` : ""} <span class="muted small">per bottle${evs.filter(e => e.kind === "added" && e.price != null).length > 1 ? ", average" : ""}</span>` : "")}
-          ${w.price == null ? fact("Estimated value", w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)}${(w.est_currency || "USD") !== S.cur ? ` <span class="muted">(${money(w.est_price, w.est_currency || "USD")})</span>` : ""} <span class="muted small">per bottle, typical ${w.est_currency === "EUR" ? "Dutch" : "US"} store price (a rough guess, not what you paid)</span> <button class="linkbtn small" data-act="estimate">Redo</button>` : `<button class="linkbtn" data-act="estimate" ${S.busy ? "disabled" : ""}>Estimate price</button>`) : ""}
+          ${fact("Price paid", w.price != null ? `${money(w.price, w.currency)}${w.currency !== S.cur ? ` <span class="muted">(≈ ${money(conv(w.price, w.currency), S.cur)})</span>` : ""} <span class="muted small">per bottle${evs.filter(e => e.kind === "added" && e.price != null).length > 1 ? ", average" : ""}</span>` : `<span class="muted">Not entered</span> <button class="linkbtn small" data-act="edit">Add</button>`)}
+          ${fact("Estimated value", w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)}${(w.est_currency || "USD") !== S.cur ? ` <span class="muted">(${money(w.est_price, w.est_currency || "USD")})</span>` : ""} <span class="muted small">per bottle, typical ${w.est_currency === "EUR" ? "Dutch" : "US"} store price</span> <button class="linkbtn small" data-act="estimate" ${S.busy ? "disabled" : ""}>Redo</button>${valueDiff(w)}` : `<button class="linkbtn" data-act="estimate" ${S.busy ? "disabled" : ""}>Estimate value</button>`)}
           ${fact("Bought at", esc(w.bought_where))}
           ${fact("Location", esc(w.location))}
           ${fact("Notes", esc(w.notes).replace(/\n/g, "<br>"))}
