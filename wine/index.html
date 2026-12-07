@@ -54,6 +54,9 @@
   .kpi { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
   .kpi .n { font-size: 24px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .kpi .l { font-size: 13px; color: var(--muted); }
+  .curtog { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; vertical-align: 1px; margin-left: 4px; }
+  .curtog button { border: 0; background: transparent; padding: 0 7px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--muted); line-height: 18px; }
+  .curtog button[aria-pressed="true"] { background: var(--wine); color: var(--wine-ink); }
   @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
 
   .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
@@ -135,7 +138,7 @@
 <div class="wrap" id="app"><div class="spinner"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="../js/config.js?v=10"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 <script>
   window.goatcounter = { path: p => "/wine" + (location.hash.replace(/^#/, "").replace(/\/wine\/[^/]+/, "/wine/x").replace(/\/join\/.*/, "/join") || "/") };
 </script>
