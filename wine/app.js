@@ -15,6 +15,15 @@ const TYPES = [
 ];
 // chart order keeps neighbouring colors easy to tell apart (checked for color blindness)
 const CHART_ORDER = ["red", "sparkling", "white", "rose", "dessert", "fortified", "orange", "other"];
+const SIZES = [[187, "Split (187 ml)"], [375, "Half bottle (375 ml)"], [500, "500 ml"], [750, "Standard (750 ml)"], [1000, "1 L"], [1500, "Magnum (1.5 L)"], [3000, "Double magnum (3 L)"]];
+const sizeShort = ml => ({ 187: "Split", 375: "Half bottle", 1500: "Magnum", 3000: "Double magnum" }[ml] || (ml >= 1000 ? `${ml / 1000} L` : `${ml} ml`));
+const STYLE = {
+  body: { label: "Body", words: ["Light", "Light-medium", "Medium", "Medium-full", "Full"], suffix: " body" },
+  sweetness: { label: "Sweetness", words: ["Bone dry", "Dry", "Off-dry", "Medium sweet", "Sweet"], suffix: "" },
+  tannin: { label: "Tannin", words: ["Soft", "Light", "Medium", "Firm", "Very firm"], suffix: " tannins" }
+};
+const styleLine = w => ["body", "sweetness", "tannin"].filter(k => w[k]).map(k => STYLE[k].words[w[k] - 1] + STYLE[k].suffix).join(" · ");
+const isSaved = w => !!(w.save_for && w.save_for.trim());
 const typeOf = id => TYPES.find(t => t.id === id) || TYPES[TYPES.length - 1];
 const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "MXN"];
 // show values in dollars or euros; rates are per 1 USD (ECB rates via frankfurter, cached a day; rough fallback if offline)
@@ -59,6 +68,7 @@ const ERR = {
   no_wine: "Couldn't find a wine label in that photo. Try a closer, straighter shot.", user_limit: "Daily photo limit reached. You can still enter it by hand.",
   site_limit: "Daily photo limit reached. You can still enter it by hand.", guest_limit: "Daily photo limit reached. You can still enter it by hand.",
   rate_limited: "The label reader is busy. Try again in a minute.",
+  no_profile: "Couldn't come up with a pairing for this one. You can type one in under Edit details.",
   no_estimate: "Couldn't find a reasonable price for this one. You can type one in under Edit details."
 };
 const errMsg = e => { const m = e?.code && ERR[e.code] ? e.code : (e?.message || ""); return ERR[m] || Object.entries(ERR).find(([k]) => m.includes(k))?.[1] || "Something went wrong. Try again."; };
@@ -164,7 +174,7 @@ async function estimatePrice(w) {
   return data?.est_price != null ? { est_price: data.est_price, est_currency: data.est_currency || "USD" } : null;
 }
 const market = () => S.cur === "EUR" ? "NL" : "US";
-const estIn = w => conv(w.est_price, w.est_currency || "USD");
+const estIn = w => conv(w.est_price, w.est_currency || "USD") * (Number(w.bottle_ml || 750) / 750);
 const estText = w => w.price == null && w.est_price != null ? `~${money(Math.round(estIn(w)), S.cur)} est.` : "";
 async function uploadPhoto(blob) {
   const path = `${S.cellar.id}/${crypto.randomUUID()}.jpg`;
@@ -211,7 +221,7 @@ function stats() {
   const unpriced = inStock.filter(w => w.price == null && w.est_price == null);
   const value = paid ? money(Math.round(paid), S.cur) : "–";
   const total = paid || est ? money(Math.round(paid + est), S.cur) : "–";
-  const ready = inStock.filter(w => { const x = windowOf(w); return x && x.rank <= 2; }).reduce((a, w) => a + w.qty, 0);
+  const ready = inStock.filter(w => { const x = windowOf(w); return x && x.rank <= 2 && !isSaved(w); }).reduce((a, w) => a + w.qty, 0);
   const soon = inStock.filter(w => { const x = windowOf(w); return x && x.rank <= 1; }).reduce((a, w) => a + w.qty, 0);
   return { bottles, wines: inStock.length, value, est, total, unpriced, ready, soon };
 }
@@ -246,7 +256,7 @@ function wineCard(w) {
     <div class="thumb" style="${ph ? `background-image:url('${esc(ph)}')` : ""}">${ph ? "" : ICON.bottle}</div>
     <div><h3 class="serif">${esc(titleOf(w))}</h3>
       <div class="sub">${esc([w.vintage || "NV", whereOf(w)].filter(Boolean).join(" · "))}</div>
-      <div class="meta"><span><span class="dot" style="background:${t.color}"></span>${t.name}</span>${r ? stars(r) : ""}${win ? `<span class="win ${win.cls}">${win.text}</span>` : ""}${w.price != null ? `<span class="muted">${money(conv(w.price, w.currency), S.cur)}</span>` : w.est_price != null ? `<span class="muted" style="font-style:italic">${estText(w)}</span>` : ""}</div></div>
+      <div class="meta"><span><span class="dot" style="background:${t.color}"></span>${t.name}</span>${isSaved(w) ? `<span class="badge save" title="Saved for ${esc(w.save_for)}">Saved: ${esc(w.save_for)}</span>` : ""}${Number(w.bottle_ml || 750) !== 750 ? `<span class="badge">${sizeShort(Number(w.bottle_ml))}</span>` : ""}${r ? stars(r) : ""}${win ? `<span class="win ${win.cls}">${win.text}</span>` : ""}${w.price != null ? `<span class="muted">${money(conv(w.price, w.currency), S.cur)}</span>` : w.est_price != null ? `<span class="muted" style="font-style:italic">${estText(w)}</span>` : ""}</div></div>
     <div class="qty"><b>${w.qty}</b><span>${w.qty === 1 ? "bottle" : "bottles"}</span></div></a>`;
 }
 
@@ -256,14 +266,14 @@ function viewCellar() {
   let list = S.wines.filter(w => (S.showEmpty || w.qty > 0) &&
     (S.country === "all" || (w.country || "Unknown") === S.country) &&
     (S.type === "all" || (S.type === "ready" ? (windowOf(w)?.rank ?? 9) <= 2 : w.type === S.type)) &&
-    (!q || norm([w.producer, w.name, w.vintage, w.region, w.appellation, w.country, w.grapes, w.bought_where].join(" ")).includes(q)));
+    (!q || norm([w.producer, w.name, w.vintage, w.region, w.appellation, w.country, w.grapes, w.bought_where, w.pairings, w.save_for].join(" ")).includes(q)));
   const by = {
     recent: (a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""),
     name: (a, b) => titleOf(a).localeCompare(titleOf(b)),
     vintage: (a, b) => (a.vintage || 9999) - (b.vintage || 9999),
     price: (a, b) => ((b.price != null ? conv(b.price, b.currency) : estIn(b)) || 0) - ((a.price != null ? conv(a.price, a.currency) : estIn(a)) || 0),
     rating: (a, b) => (ratingOf(b.id) || 0) - (ratingOf(a.id) || 0),
-    window: (a, b) => (windowOf(a)?.rank ?? 9) - (windowOf(b)?.rank ?? 9) || (a.drink_until || 9999) - (b.drink_until || 9999),
+    window: (a, b) => (isSaved(a) ? 10 : windowOf(a)?.rank ?? 9) - (isSaved(b) ? 10 : windowOf(b)?.rank ?? 9) || (a.drink_until || 9999) - (b.drink_until || 9999),
     qty: (a, b) => b.qty - a.qty
   };
   list.sort((a, b) => (by[S.sort] || by.window)(a, b) || titleOf(a).localeCompare(titleOf(b)));
@@ -319,6 +329,11 @@ function viewWine(id) {
           ${fact("Our rating", r ? `${stars(r)} <span class="muted small">${r.toFixed(1)} from ${evs.filter(e => e.kind === "opened" && e.rating).length}</span>` : "")}
           ${fact("Official score", esc(w.official_score))}
           ${fact("When to drink", win ? `<span class="win ${win.cls}">${win.text}</span>${timeline(w)}` : "")}
+          ${fact("Saved for", isSaved(w) ? `<span class="badge save">${esc(w.save_for)}</span>` : "")}
+          ${fact("Pairs with", w.pairings ? esc(w.pairings) : "")}
+          ${fact("Style", w.body || w.sweetness || w.tannin ? `<div class="style">${["body", "sweetness", "tannin"].filter(k => w[k]).map(k => `<div class="srow"><span class="muted">${STYLE[k].label}</span><span class="dots" aria-hidden="true">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= w[k] ? "on" : ""}"></i>`).join("")}</span><span>${STYLE[k].words[w[k] - 1]}</span></div>`).join("")}</div>` : "")}
+          ${!w.pairings && !w.body ? fact("Pairing & style", `<button class="linkbtn" data-act="profile" ${S.busy ? "disabled" : ""}>Suggest pairing and style</button>`) : ""}
+          ${fact("Bottle size", Number(w.bottle_ml || 750) !== 750 ? sizeShort(Number(w.bottle_ml)) + ` <span class="muted small">(${w.bottle_ml} ml)</span>` : "")}
           ${fact("Grapes", esc(w.grapes))}
           ${fact("Region", esc([w.appellation, w.region, w.country].filter(Boolean).join(", ")))}
           ${fact("Price paid", w.price != null ? `${money(w.price, w.currency)}${w.currency !== S.cur ? ` <span class="muted">(≈ ${money(conv(w.price, w.currency), S.cur)})</span>` : ""} <span class="muted small">per bottle${evs.filter(e => e.kind === "added" && e.price != null).length > 1 ? ", average" : ""}</span>` : "")}
@@ -399,6 +414,10 @@ function wineForm(d, opts = {}) {
       ${inp("date", "Date added", 'type="date"')}`
     : `<label>Price per bottle<div style="display:flex;gap:6px"><input class="fi" name="price" value="${v("price")}" inputmode="decimal"><select class="fi" name="currency">${CURRENCIES.map(c => `<option ${d.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></label>
       ${inp("bought_where", "Bought at", 'maxlength="120"')}`}
+    <label>Bottle size<select class="fi" name="bottle_ml" style="width:100%">${SIZES.map(([ml, l]) => `<option value="${ml}" ${(Number(d.bottle_ml) || 750) === ml ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    ${inp("save_for", "Save for", 'maxlength="120" placeholder="Leave blank, or e.g. Anniversary 2028"')}
+    ${inp("pairings", "Pairs with", 'maxlength="300" placeholder="e.g. Steak, lamb, aged cheddar"', "full")}
+    <div class="full stylepick">${["body", "sweetness", "tannin"].map(k => `<label>${STYLE[k].label}${k === "tannin" ? ' <span class="muted" style="font-weight:400">(reds)</span>' : ""}<select class="fi" name="${k}" style="width:100%"><option value="">–</option>${STYLE[k].words.map((wd, i) => `<option value="${i + 1}" ${Number(d[k]) === i + 1 ? "selected" : ""}>${wd}</option>`).join("")}</select></label>`).join("")}</div>
     ${inp("official_score", "Official score", 'maxlength="80" placeholder="e.g. WS 93, Vivino 4.2"')}
     <label>Best years<div style="display:flex;gap:6px;align-items:center"><input class="fi" name="peak_from" value="${v("peak_from")}" inputmode="numeric" maxlength="4" placeholder="From"><span class="muted">to</span><input class="fi" name="peak_until" value="${v("peak_until")}" inputmode="numeric" maxlength="4" placeholder="Until"></div></label>
     <label>Drinking window<div style="display:flex;gap:6px;align-items:center"><input class="fi" name="drink_from" value="${v("drink_from")}" inputmode="numeric" maxlength="4" placeholder="From"><span class="muted">to</span><input class="fi" name="drink_until" value="${v("drink_until")}" inputmode="numeric" maxlength="4" placeholder="Until"></div></label>
@@ -448,6 +467,7 @@ function modal() {
   const rate = `<div class="rate" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-rate="${n}" class="${(m.rating || 0) >= n ? "on" : ""}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>`;
   if (m.kind === "open" || m.kind === "editEvent") {
     inner = `<h2 class="serif">${m.kind === "open" ? "Open a bottle" : "Rating"}</h2><p class="muted" style="margin-top:-6px">${esc(titleOf(w))}${w.vintage ? " " + w.vintage : ""}</p>
+      ${m.kind === "open" && isSaved(w) ? `<p class="note"><b>Heads up:</b> this one is saved for ${esc(w.save_for)}.${w.qty > 1 ? "" : " It's the last bottle."}</p>` : ""}
       <form class="form" data-form="${m.kind}"><div class="full"><div class="small" style="font-weight:600;margin-bottom:2px">How was it?</div>${rate}<div class="muted small">Optional. You can rate it later too.</div></div>
       <label class="full">Notes<textarea class="fi" name="note" rows="3" maxlength="1000" placeholder="What did you think?">${esc(m.note || "")}</textarea></label>
       <label>Occasion<input class="fi" name="occasion" value="${esc(m.occasion || "")}" maxlength="120" placeholder="Dinner with friends…"></label>
@@ -601,6 +621,16 @@ app.addEventListener("click", async e => {
   else if (a === "estimate" && wineId) {
     const w = S.wines.find(x => x.id === wineId);
     await act(async () => { const est = await estimatePrice(w); if (est == null) throw { code: "no_estimate" }; await rpc("update_wine", { p_wine: w.id, p_data: est }); await loadCellar(); });
+  }
+  else if (a === "profile" && wineId) {
+    const w = S.wines.find(x => x.id === wineId);
+    await act(async () => {
+      const wine = { producer: w.producer, name: w.name, vintage: w.vintage, appellation: w.appellation, region: w.region, country: w.country, type: w.type };
+      const { data, error } = await sb.functions.invoke("read-wine", { body: { mode: "profile", wine } });
+      if (error) { let code = "upstream"; try { code = (await error.context.json()).error || code; } catch (e) {} throw { code }; }
+      if (!data || (!data.pairings && !data.body)) throw { code: "no_profile" };
+      await rpc("update_wine", { p_wine: w.id, p_data: data }); await loadCellar();
+    });
   }
   else if (a === "estimateAll") {
     const todo = stats().unpriced; let done = 0, failed = 0;

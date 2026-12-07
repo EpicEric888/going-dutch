@@ -30,6 +30,11 @@ const prompt = (m: { where: string }) => `This is a photo of a wine bottle or la
  "peak_from": integer or null,    // first year it's at its best
  "peak_until": integer or null,   // last year it's at its best
  "est_price": number or null,     // see rules
+ "bottle_ml": integer or null,    // bottle size from the label, e.g. 375, 750, 1500
+ "pairings": string or null,      // 2-4 foods it goes well with, comma separated, e.g. "Steak, lamb, aged cheddar"
+ "body": 1-5 or null,             // 1 light ... 5 full
+ "sweetness": 1-5 or null,        // 1 bone dry, 2 dry, 3 off-dry, 4 medium sweet, 5 sweet
+ "tannin": 1-5 or null,           // reds only: 1 soft ... 5 very firm; null for whites, rosé and sparkling
  "confidence": "high", "medium" or "low",
  "label_box": {"x": number, "y": number, "w": number, "h": number} or null
 }
@@ -60,7 +65,8 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch (_) { return json({ error: "bad_request" }, 400); }
   const image = String(body.image ?? "");
   const mediaType = /^image\/(jpeg|png|webp)$/.test(body.mediaType ?? "") ? body.mediaType : "image/jpeg";
-  const estimate = body.mode === "estimate";
+  const estimate = body.mode === "estimate" || body.mode === "profile";
+  const profile = body.mode === "profile";
   const market = MARKETS[String(body.market || "US").toUpperCase()] ? String(body.market || "US").toUpperCase() : "US";
   const mk = MARKETS[market];
   const w = estimate && body.wine && typeof body.wine === "object" ? body.wine : null;
@@ -77,7 +83,9 @@ Deno.serve(async (req) => {
   const verdict = gate.ok ? await gate.json() : "gate_error";
   if (verdict !== "ok") return json({ error: verdict }, verdict === "gate_error" ? 503 : 429);
 
-  const content = estimate
+  const content = profile
+    ? [{ type: "text", text: `For this wine, reply with only JSON: {"pairings": "2-4 foods it goes well with, comma separated" or null, "body": 1-5 (1 light, 5 full) or null, "sweetness": 1-5 (1 bone dry, 2 dry, 3 off-dry, 4 medium sweet, 5 sweet) or null, "tannin": 1-5 (reds only, 1 soft, 5 very firm; null for whites, rosé and sparkling) or null}. Use what's typical for this wine; use null where you have no idea.\n\n${desc}` }]
+    : estimate
     ? [{ type: "text", text: `Estimate the ${mk.where} for one 750 ml bottle of this wine today. Don't convert from another country's price. Reply with only JSON: {"est_price": number or null}. Use null if you have no real idea; don't guess wildly.\n\n${desc}` }]
     : [{ type: "text", text: prompt(mk) }, { type: "image_url", image_url: { url: `data:${mediaType};base64,${image}` } }];
   const res = await fetch("https://api.meta.ai/v1/chat/completions", {
@@ -113,6 +121,10 @@ Deno.serve(async (req) => {
     return w > 0.08 && h > 0.08 ? { x, y: yy, w, h } : null;
   };
   const price = (v: unknown) => { const n = Number(v); return isFinite(n) && n >= 3 && n <= 50000 ? Math.round(n * 100) / 100 : null; };
+  const lvl = (v: unknown) => { const n = Math.round(Number(v)); return n >= 1 && n <= 5 ? n : null; };
+  const ml = (v: unknown) => { const n = Math.round(Number(v)); return n >= 100 && n <= 30000 ? n : null; };
+  const style = { pairings: s(data.pairings, 300), body: lvl(data.body), sweetness: lvl(data.sweetness), tannin: lvl(data.tannin) };
+  if (profile) return json(style);
   const est = price(data.est_price ?? data.est_price_usd);
   if (estimate) return json({ est_price: est, est_currency: est == null ? null : mk.cur });
   const type = TYPES.split(", ").includes(String(data.type)) ? data.type : "red";
@@ -120,6 +132,6 @@ Deno.serve(async (req) => {
     producer: s(data.producer, 120), name: s(data.name, 160), vintage: y(data.vintage), type,
     country: s(data.country, 60), region: s(data.region, 80), appellation: s(data.appellation, 100), grapes: s(data.grapes, 160),
     drink_from: y(data.drink_from), drink_until: y(data.drink_until), peak_from: y(data.peak_from), peak_until: y(data.peak_until), confidence: s(data.confidence, 10),
-    label_box: box(data.label_box), est_price: est, est_currency: est == null ? null : mk.cur,
+    label_box: box(data.label_box), bottle_ml: ml(data.bottle_ml), ...style, est_price: est, est_currency: est == null ? null : mk.cur,
   });
 });
